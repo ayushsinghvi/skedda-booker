@@ -504,6 +504,43 @@ def cmd_run(args):
     return 0 if booked else 1
 
 
+def cmd_bookings(args):
+    """Read-only: print each saved account's own bookings from this Monday through
+    next Sunday (Manila). Never creates or cancels anything."""
+    sessions, saved_at = load_sessions()
+    today = datetime.now(MANILA).date()
+    start = today - timedelta(days=today.weekday())
+    end = start + timedelta(days=13)
+    print(f"# bookings {start.isoformat()} .. {end.isoformat()} "
+          f"(session {saved_at})", file=sys.stderr)
+    for account in sorted(sessions):
+        _, s, ctx = sessions[account]
+        r = s.get(f"{VENUE}/bookingslists", params={
+            "start": f"{start.isoformat()}T00:00:00",
+            "end": f"{end.isoformat()}T23:59:59.999"}, headers={
+            "Accept": "application/json, text/plain, */*",
+            "X-Skedda-RequestVerificationToken": ctx["write_token"] or ""})
+        if r.status_code != 200:
+            print(f"[A{account}] bookingslists failed: HTTP {r.status_code}")
+            continue
+        data = r.json()
+        rows = data.get("bookings", []) if isinstance(data, dict) else []
+        me = str(ctx["venueuser_id"])
+        mine = [b for b in rows
+                if str(b.get("venueuser")) == me
+                or me in [str(x) for x in (b.get("venueusers") or [])]]
+        print(f"[A{account}] {len(mine)} booking(s) "
+              f"({len(rows)} visible in venue; keys: {sorted(rows[0])[:40] if rows else []})")
+        for b in sorted(mine, key=lambda b: b.get("start", "")):
+            spaces = ", ".join(COURT_NAMES.get(str(x), str(x)) for x in b.get("spaces", []))
+            st = b.get("start", "")
+            d = datetime.fromisoformat(st[:19]) if st else None
+            day = DAY_NAMES[d.weekday()] if d else "?"
+            print(f"[A{account}]   {day} {st[:16].replace('T', ' ')}-{b.get('end', '')[11:16]} "
+                  f"{spaces}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="Skedda booker POC")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -511,6 +548,8 @@ def main():
     ls = sub.add_parser("list-spaces", help="list spaces from a saved account session")
     ls.add_argument("--account", type=int, default=1,
                     help="which saved account to read (default 1)")
+    sub.add_parser("bookings", help="read-only: list each account's bookings, "
+                                    "this week and next")
     sub.add_parser("week", help="print the target Mon-Sun dates (Manila) for the coming week")
     b = sub.add_parser("book", help="book a slot using a saved account session")
     b.add_argument("--space", required=True)
@@ -537,6 +576,8 @@ def main():
         cmd_login()
     elif args.cmd == "list-spaces":
         cmd_list_spaces(args)
+    elif args.cmd == "bookings":
+        sys.exit(cmd_bookings(args))
     elif args.cmd == "week":
         cmd_week()
     elif args.cmd == "book":

@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "dry-run = log in + print plan (no bookings); live = race now; scheduled = wait for 09:00 release"
+        description: "dry-run = log in + print plan (no bookings); bookings = list each account's bookings (read-only); live = race now; scheduled = wait for 09:00 release"
         type: choice
-        options: [dry-run, live, scheduled]
+        options: [dry-run, bookings, live, scheduled]
         default: dry-run
 
 # Runs queue one at a time, so a backup trigger always sees the earlier run's result.
@@ -97,6 +97,10 @@ jobs:
       - name: Dry run
         if: inputs.mode == 'dry-run'
         run: python booker.py run --dry-run
+
+      - name: List bookings
+        if: inputs.mode == 'bookings'
+        run: python booker.py bookings
 
       - name: Book
         if: (env.SCHEDULED == 'true' && steps.guard.outputs.skip != 'true') || inputs.mode == 'live'

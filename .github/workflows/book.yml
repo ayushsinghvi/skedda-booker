@@ -31,7 +31,7 @@ permissions:
 jobs:
   book:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.mode == 'watch' && 350 || 90 }}
     env:
       SCHEDULED: ${{ github.event_name == 'schedule' || inputs.mode == 'scheduled' }}
     steps:

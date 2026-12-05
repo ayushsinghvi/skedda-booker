@@ -541,6 +541,30 @@ def cmd_bookings(args):
     return 0
 
 
+def cmd_free(args):
+    """Read-only: show which hours each court is booked/free on one date (Manila)."""
+    sessions, _ = load_sessions()
+    _, s, ctx = sessions[min(sessions)]
+    day = args.date
+    r = s.get(f"{VENUE}/bookingslists", params={
+        "start": f"{day}T00:00:00", "end": f"{day}T23:59:59.999"}, headers={
+        "Accept": "application/json, text/plain, */*",
+        "X-Skedda-RequestVerificationToken": ctx["write_token"] or ""})
+    r.raise_for_status()
+    rows = r.json().get("bookings", [])
+    for court in (COURT_1, COURT_2):
+        busy = sorted((b["start"][11:16], b["end"][11:16]) for b in rows
+                      if b.get("start", "").startswith(day)
+                      and court in [str(x) for x in b.get("spaces", [])])
+        print(f"{COURT_NAMES[court]} booked: "
+              f"{', '.join(f'{a}-{e}' for a, e in busy) or 'none'}")
+        free = [h for h in range(6, 22)
+                if not any(a < f"{h + 1:02d}:00" and e > f"{h:02d}:00" for a, e in busy)]
+        print(f"{COURT_NAMES[court]} free:   "
+              f"{', '.join(f'{h:02d}:00' for h in free) or 'none'}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="Skedda booker POC")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -550,6 +574,8 @@ def main():
                     help="which saved account to read (default 1)")
     sub.add_parser("bookings", help="read-only: list each account's bookings, "
                                     "this week and next")
+    fr = sub.add_parser("free", help="read-only: booked/free hours per court on a date")
+    fr.add_argument("--date", required=True, help="YYYY-MM-DD (Manila)")
     sub.add_parser("week", help="print the target Mon-Sun dates (Manila) for the coming week")
     b = sub.add_parser("book", help="book a slot using a saved account session")
     b.add_argument("--space", required=True)
@@ -578,6 +604,8 @@ def main():
         cmd_list_spaces(args)
     elif args.cmd == "bookings":
         sys.exit(cmd_bookings(args))
+    elif args.cmd == "free":
+        sys.exit(cmd_free(args))
     elif args.cmd == "week":
         cmd_week()
     elif args.cmd == "book":

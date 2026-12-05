@@ -12,20 +12,20 @@ on:
       mode:
         description: "dry-run = log in + print plan (no bookings); bookings = list each account's bookings (read-only); live = race now; scheduled = wait for 09:00 release"
         type: choice
-        options: [dry-run, bookings, free, live, scheduled]
+        options: [dry-run, bookings, free, watch, live, scheduled]
         default: dry-run
       date:
-        description: "free mode: date to check (YYYY-MM-DD, Manila)"
+        description: "free/watch mode: date (YYYY-MM-DD, Manila)"
         type: string
         required: false
 
 # Runs queue one at a time, so a backup trigger always sees the earlier run's result.
 concurrency:
-  group: skedda-booking
+  group: ${{ inputs.mode == 'watch' && 'skedda-watch' || 'skedda-booking' }}
   cancel-in-progress: false
 
 permissions:
-  actions: read
+  actions: write
   contents: read
 
 jobs:
@@ -111,6 +111,24 @@ jobs:
         env:
           FREE_DATE: ${{ inputs.date }}
         run: python booker.py free --date "$FREE_DATE"
+
+      # Polls every 5 min for ~5.5h, then re-dispatches itself (job limit is 6h)
+      # until it books or the window passes.
+      - name: Watch for a free court
+        if: inputs.mode == 'watch'
+        env:
+          WATCH_DATE: ${{ inputs.date }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python booker.py watch --date "$WATCH_DATE"
+          rc=$?
+          if [ "$rc" -eq 3 ]; then
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/book.yml/dispatches" \
+              -f ref="${{ github.ref_name }}" -f inputs[mode]=watch -f inputs[date]="$WATCH_DATE"
+            echo "relaunched"; exit 0
+          fi
+          exit $rc
 
       - name: Book
         if: (env.SCHEDULED == 'true' && steps.guard.outputs.skip != 'true') || inputs.mode == 'live'

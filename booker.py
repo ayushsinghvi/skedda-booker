@@ -541,6 +541,64 @@ def cmd_bookings(args):
     return 0
 
 
+def _day_bookings(s, ctx, day):
+    r = s.get(f"{VENUE}/bookingslists", params={
+        "start": f"{day}T00:00:00", "end": f"{day}T23:59:59.999"}, headers={
+        "Accept": "application/json, text/plain, */*",
+        "X-Skedda-RequestVerificationToken": ctx["write_token"] or ""})
+    r.raise_for_status()
+    return [b for b in r.json().get("bookings", []) if b.get("start", "").startswith(day)]
+
+
+def cmd_watch(args):
+    """Poll one date every `--every` seconds and book the first free hour in
+    [--from, --to) on either court with `--account`; stop once that account holds a
+    booking in the window. Exits 0 when booked, 3 when the time budget runs out
+    (caller may re-launch), 1 when the window has passed."""
+    sessions, _ = load_sessions()
+    _, s, ctx = sessions[args.account]
+    me, day = str(ctx["venueuser_id"]), args.date
+    lo, hi = int(args.start_hour), int(args.end_hour)
+    stop_at = time.time() + args.budget
+    while True:
+        now = datetime.now(MANILA)
+        rows = _day_bookings(s, ctx, day)
+        mine = [b for b in rows if str(b.get("venueuser")) == me
+                and f"{lo:02d}:00" <= b["start"][11:16] < f"{hi:02d}:00"]
+        if mine:
+            b = mine[0]
+            courts = ", ".join(COURT_NAMES.get(str(x), str(x)) for x in b.get("spaces", []))
+            print(f"[A{args.account}] BOOKED {day} {b['start'][11:16]} {courts}")
+            return 0
+        free = []
+        for h in range(lo, hi):
+            if f"{day}T{h:02d}:00" <= now.strftime("%Y-%m-%dT%H:%M"):
+                continue
+            for court in COURTS:
+                busy = any(court in [str(x) for x in b.get("spaces", [])]
+                           and b["start"][11:16] < f"{h + 1:02d}:00"
+                           and b["end"][11:16] > f"{h:02d}:00" for b in rows)
+                if not busy:
+                    free.append((h, court))
+        if not free and f"{day}T{hi:02d}:00" <= now.strftime("%Y-%m-%dT%H:%M"):
+            print(f"# window over, nothing booked")
+            return 1
+        print(f"# {now:%H:%M} free: "
+              f"{', '.join(f'{h:02d}:00 {COURT_NAMES[c]}' for h, c in free) or 'none'}",
+              file=sys.stderr)
+        if free:
+            h, court = free[0]
+            r = book(s, ctx, court, f"{day}T{h:02d}:00:00", f"{day}T{h + 1:02d}:00:00")
+            print(f"# tried {h:02d}:00 {COURT_NAMES[court]}: HTTP {r.status_code} "
+                  f"{_extract_error(r.text) if r.status_code >= 300 else ''}",
+                  file=sys.stderr)
+            continue   # re-read the day: confirms the booking or shows what changed
+        if time.time() + args.every > stop_at:
+            print("# time budget used up, still watching")
+            return 3
+        time.sleep(args.every)
+
+
 def cmd_free(args):
     """Read-only: show which hours each court is booked/free on one date (Manila)."""
     sessions, _ = load_sessions()
@@ -574,6 +632,15 @@ def main():
                     help="which saved account to read (default 1)")
     sub.add_parser("bookings", help="read-only: list each account's bookings, "
                                     "this week and next")
+    wa = sub.add_parser("watch", help="poll a date and book the first free hour")
+    wa.add_argument("--date", required=True, help="YYYY-MM-DD (Manila)")
+    wa.add_argument("--from", dest="start_hour", type=int, default=10)
+    wa.add_argument("--to", dest="end_hour", type=int, default=19,
+                    help="last slot starts the hour before this (default 19)")
+    wa.add_argument("--account", type=int, default=3)
+    wa.add_argument("--every", type=int, default=300, help="poll seconds (default 300)")
+    wa.add_argument("--budget", type=int, default=19800,
+                    help="seconds before exiting 3 so the caller can relaunch")
     fr = sub.add_parser("free", help="read-only: booked/free hours per court on a date")
     fr.add_argument("--date", required=True, help="YYYY-MM-DD (Manila)")
     sub.add_parser("week", help="print the target Mon-Sun dates (Manila) for the coming week")
@@ -604,6 +671,8 @@ def main():
         cmd_list_spaces(args)
     elif args.cmd == "bookings":
         sys.exit(cmd_bookings(args))
+    elif args.cmd == "watch":
+        sys.exit(cmd_watch(args))
     elif args.cmd == "free":
         sys.exit(cmd_free(args))
     elif args.cmd == "week":

@@ -560,9 +560,19 @@ def cmd_watch(args):
     me, day = str(ctx["venueuser_id"]), args.date
     lo, hi = int(args.start_hour), int(args.end_hour)
     stop_at = time.time() + args.budget
+    rejected = set()   # (hour, court) refused this run; tried again only once all are
     while True:
         now = datetime.now(MANILA)
-        rows = _day_bookings(s, ctx, day)
+        try:
+            rows = _day_bookings(s, ctx, day)
+        except requests.RequestException as e:
+            print(f"# {now:%H:%M} read failed: {e}", file=sys.stderr)
+            rows = None
+        if rows is None:
+            if time.time() + args.every > stop_at:
+                return 3
+            time.sleep(args.every)
+            continue
         mine = [b for b in rows if str(b.get("venueuser")) == me
                 and f"{lo:02d}:00" <= b["start"][11:16] < f"{hi:02d}:00"]
         if mine:
@@ -586,13 +596,20 @@ def cmd_watch(args):
         print(f"# {now:%H:%M} free: "
               f"{', '.join(f'{h:02d}:00 {COURT_NAMES[c]}' for h, c in free) or 'none'}",
               file=sys.stderr)
+        # At most one booking attempt per poll: a slot can look free in the list yet
+        # be taken (hidden booking), and hammering it gets the account blocked.
         if free:
-            h, court = free[0]
+            fresh = [f for f in free if f not in rejected] or free
+            if fresh is free:
+                rejected.clear()
+            h, court = fresh[0]
             r = book(s, ctx, court, f"{day}T{h:02d}:00:00", f"{day}T{h + 1:02d}:00:00")
             print(f"# tried {h:02d}:00 {COURT_NAMES[court]}: HTTP {r.status_code} "
                   f"{_extract_error(r.text) if r.status_code >= 300 else ''}",
                   file=sys.stderr)
-            continue   # re-read the day: confirms the booking or shows what changed
+            if r.status_code < 300:
+                continue
+            rejected.add((h, court))   # re-read the day to confirm and report the booking
         if time.time() + args.every > stop_at:
             print("# time budget used up, still watching")
             return 3

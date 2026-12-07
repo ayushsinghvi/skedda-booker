@@ -640,6 +640,36 @@ def cmd_free(args):
     return 0
 
 
+def cmd_cancel(args):
+    """Cancel every booking each saved account holds on --date (Manila), optionally
+    only those starting at --hour. Re-reads afterwards to confirm."""
+    sessions, _ = load_sessions()
+    rc = 0
+    for account in sorted(sessions):
+        _, s, ctx = sessions[account]
+        me = str(ctx["venueuser_id"])
+        mine = [b for b in _day_bookings(s, ctx, args.date)
+                if str(b.get("venueuser")) == me
+                and (args.hour is None or b.get("start", "")[11:13] == f"{args.hour:02d}")]
+        for b in mine:
+            label = (f"{b['start'][:16].replace('T', ' ')} "
+                     + ", ".join(COURT_NAMES.get(str(x), str(x)) for x in b.get("spaces", [])))
+            r = s.delete(f"{VENUE}/bookings/{b['id']}", headers={
+                "Accept": "application/json, text/plain, */*",
+                "X-Skedda-RequestVerificationToken": ctx["write_token"] or ""})
+            print(f"[A{account}] cancel {label} (id {b['id']}): HTTP {r.status_code} "
+                  f"{_extract_error(r.text) if r.status_code >= 400 else ''}")
+        left = [b for b in _day_bookings(s, ctx, args.date)
+                if str(b.get("venueuser")) == me
+                and (args.hour is None or b.get("start", "")[11:13] == f"{args.hour:02d}")]
+        for b in left:
+            rc = 1
+            print(f"[A{account}] STILL BOOKED {b['start'][:16].replace('T', ' ')}")
+        if mine and not left:
+            print(f"[A{account}] cancelled {len(mine)} booking(s) on {args.date}")
+    return rc
+
+
 def main():
     ap = argparse.ArgumentParser(description="Skedda booker POC")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -660,6 +690,9 @@ def main():
                     help="seconds before exiting 3 so the caller can relaunch")
     fr = sub.add_parser("free", help="read-only: booked/free hours per court on a date")
     fr.add_argument("--date", required=True, help="YYYY-MM-DD (Manila)")
+    ca = sub.add_parser("cancel", help="cancel each account's bookings on a date")
+    ca.add_argument("--date", required=True, help="YYYY-MM-DD (Manila)")
+    ca.add_argument("--hour", type=int, default=None, help="only this start hour")
     sub.add_parser("week", help="print the target Mon-Sun dates (Manila) for the coming week")
     b = sub.add_parser("book", help="book a slot using a saved account session")
     b.add_argument("--space", required=True)
@@ -692,6 +725,8 @@ def main():
         sys.exit(cmd_watch(args))
     elif args.cmd == "free":
         sys.exit(cmd_free(args))
+    elif args.cmd == "cancel":
+        sys.exit(cmd_cancel(args))
     elif args.cmd == "week":
         cmd_week()
     elif args.cmd == "book":

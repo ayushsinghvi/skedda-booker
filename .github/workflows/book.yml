@@ -12,7 +12,7 @@ on:
       mode:
         description: "dry-run = log in + print plan (no bookings); bookings = list each account's bookings (read-only); live = race now; scheduled = wait for 09:00 release"
         type: choice
-        options: [dry-run, bookings, free, watch, live, scheduled]
+        options: [dry-run, bookings, free, watch, cancel, live, scheduled]
         default: dry-run
       date:
         description: "free/watch mode: date (YYYY-MM-DD, Manila)"
@@ -114,6 +114,12 @@ jobs:
 
       # Polls every 5 min for ~5.5h, then re-dispatches itself (job limit is 6h)
       # until it books or the window passes.
+      - name: Cancel bookings on a date
+        if: inputs.mode == 'cancel'
+        env:
+          CANCEL_DATE: ${{ inputs.date }}
+        run: python booker.py cancel --date "$CANCEL_DATE"
+
       - name: Watch for a free court
         if: inputs.mode == 'watch'
         env:

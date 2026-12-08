@@ -26,8 +26,12 @@ on:
         description: "book mode: 1 or 2"
         type: string
         required: false
+      until:
+        description: "watch mode: stop hour, exclusive (default 19)"
+        type: string
+        required: false
       account:
-        description: "book mode: account number"
+        description: "book/watch mode: account number"
         type: string
         required: false
 
@@ -149,14 +153,18 @@ jobs:
         if: inputs.mode == 'watch'
         env:
           WATCH_DATE: ${{ inputs.date }}
+          W_FROM: ${{ inputs.hour || '10' }}
+          W_TO: ${{ inputs.until || '19' }}
+          W_ACCOUNT: ${{ inputs.account || '3' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
-          python booker.py watch --date "$WATCH_DATE"
+          python booker.py watch --date "$WATCH_DATE" --from "$W_FROM" --to "$W_TO" --account "$W_ACCOUNT"
           rc=$?
           if [ "$rc" -eq 3 ]; then
             gh api -X POST "repos/${{ github.repository }}/actions/workflows/book.yml/dispatches" \
-              -f ref="${{ github.ref_name }}" -f inputs[mode]=watch -f inputs[date]="$WATCH_DATE"
+              -f ref="${{ github.ref_name }}" -f inputs[mode]=watch -f inputs[date]="$WATCH_DATE" \
+              -f inputs[hour]="$W_FROM" -f inputs[until]="$W_TO" -f inputs[account]="$W_ACCOUNT"
             echo "relaunched"; exit 0
           fi
           exit $rc

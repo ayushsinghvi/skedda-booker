@@ -12,10 +12,22 @@ on:
       mode:
         description: "dry-run = log in + print plan (no bookings); bookings = list each account's bookings (read-only); live = race now; scheduled = wait for 09:00 release"
         type: choice
-        options: [dry-run, bookings, free, watch, cancel, live, scheduled]
+        options: [dry-run, bookings, free, watch, cancel, book, live, scheduled]
         default: dry-run
       date:
         description: "free/watch mode: date (YYYY-MM-DD, Manila)"
+        type: string
+        required: false
+      hour:
+        description: "book mode: start hour (0-23, Manila)"
+        type: string
+        required: false
+      court:
+        description: "book mode: 1 or 2"
+        type: string
+        required: false
+      account:
+        description: "book mode: account number"
         type: string
         required: false
 
@@ -114,6 +126,19 @@ jobs:
 
       # Polls every 5 min for ~5.5h, then re-dispatches itself (job limit is 6h)
       # until it books or the window passes.
+      - name: Book one slot
+        if: inputs.mode == 'book'
+        env:
+          B_DATE: ${{ inputs.date }}
+          B_HOUR: ${{ inputs.hour }}
+          B_COURT: ${{ inputs.court }}
+          B_ACCOUNT: ${{ inputs.account }}
+        run: |
+          H=$(printf %02d "$B_HOUR"); E=$(printf %02d $((10#$B_HOUR + 1)))
+          case "$B_COURT" in 1) S=1399963;; 2) S=1399964;; *) echo "court must be 1 or 2"; exit 1;; esac
+          python booker.py book --account "$B_ACCOUNT" --space "$S" \
+            --start "${B_DATE}T${H}:00:00" --end "${B_DATE}T${E}:00:00"
+
       - name: Cancel bookings on a date
         if: inputs.mode == 'cancel'
         env:

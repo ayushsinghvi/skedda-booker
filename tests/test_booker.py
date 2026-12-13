@@ -183,12 +183,27 @@ class RunTargetsTest(unittest.TestCase):
         self.assertEqual(results[0]["reason"], "expired")
 
 
+# The plan used when booking is active (WEEKLY_PLAN in booker.py is commented out
+# while paused). Tests run build_week_targets against this so they don't depend on
+# whether booking is currently paused.
+ACTIVE_PLAN = [
+    (1, 16, 1), (1, 17, 2), (3, 16, 3), (3, 17, 1),
+    (5, 10, 2, [booker.COURT_1, booker.COURT_2]),
+    (5, 11, 3, [booker.COURT_1, booker.COURT_2]),
+]
+
+
 class BuildWeekTargetsTest(unittest.TestCase):
     def setUp(self):
+        self._saved = booker.WEEKLY_PLAN
+        booker.WEEKLY_PLAN = ACTIVE_PLAN
         self.targets = booker.build_week_targets(MON)  # MON = 2026-08-03
 
+    def tearDown(self):
+        booker.WEEKLY_PLAN = self._saved
+
     def test_one_target_per_plan_entry(self):
-        self.assertEqual(len(self.targets), len(booker.WEEKLY_PLAN))
+        self.assertEqual(len(self.targets), len(ACTIVE_PLAN))
 
     def test_each_target_is_name_account_attempts(self):
         name, account, attempts = self.targets[0]
@@ -197,7 +212,6 @@ class BuildWeekTargetsTest(unittest.TestCase):
         self.assertIsInstance(attempts, list)
 
     def test_account_assignments_match_the_plan(self):
-        # (weekday, hour) -> account, as specified by the user.
         by_slot = {(attempts[0][0].weekday(), attempts[0][1]): account
                    for _, account, attempts in self.targets}
         self.assertEqual(by_slot[(1, 16)], 1)   # Tue 16:00 -> A1
@@ -220,6 +234,26 @@ class BuildWeekTargetsTest(unittest.TestCase):
         for _, account, _ in self.targets:
             counts[account] = counts.get(account, 0) + 1
         self.assertTrue(all(c <= 3 for c in counts.values()), counts)
+
+
+class PausedPlanTest(unittest.TestCase):
+    def test_current_plan_respects_quota(self):
+        counts = {}
+        for _, account, _ in booker.build_week_targets(MON):
+            counts[account] = counts.get(account, 0) + 1
+        self.assertTrue(all(c <= 3 for c in counts.values()), counts)
+
+    def test_empty_plan_gives_no_targets_and_run_targets_returns_nothing(self):
+        saved = booker.WEEKLY_PLAN
+        booker.WEEKLY_PLAN = []
+        try:
+            targets = booker.build_week_targets(MON)
+        finally:
+            booker.WEEKLY_PLAN = saved
+        self.assertEqual(targets, [])
+        self.assertEqual(booker.run_targets(
+            targets, attempt_fn=lambda *a: OK, is_expired=NeverExpires(),
+            sleep_fn=lambda s: None), [])
 
 
 if __name__ == "__main__":

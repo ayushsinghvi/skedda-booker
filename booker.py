@@ -265,13 +265,14 @@ def classify(status, text):
 # (Skedda quota), so no account appears more than three times below. Accounts rotate
 # round-robin (1, 2, 3, 1, 2, 3) across the slots in order. An optional 4th element
 # overrides the court order for that slot.
+# Paused while travelling: uncomment the entries to resume weekly booking.
 WEEKLY_PLAN = [
-    (1, 16, 1),   # Tue 16:00 — Account 1
-    (1, 17, 2),   # Tue 17:00 — Account 2
-    (3, 16, 3),   # Thu 16:00 — Account 3
-    (3, 17, 1),   # Thu 17:00 — Account 1
-    (5, 10, 2, [COURT_1, COURT_2]),   # Sat 10:00 — Account 2, Court 1 first
-    (5, 11, 3, [COURT_1, COURT_2]),   # Sat 11:00 — Account 3, Court 1 first
+    # (1, 16, 1),   # Tue 16:00 — Account 1
+    # (1, 17, 2),   # Tue 17:00 — Account 2
+    # (3, 16, 3),   # Thu 16:00 — Account 3
+    # (3, 17, 1),   # Thu 17:00 — Account 1
+    # (5, 10, 2, [COURT_1, COURT_2]),   # Sat 10:00 — Account 2, Court 1 first
+    # (5, 11, 3, [COURT_1, COURT_2]),   # Sat 11:00 — Account 3, Court 1 first
 ]
 
 
@@ -463,6 +464,10 @@ def cmd_run(args):
     targets = build_week_targets(monday)
     print(f"# target week {monday.isoformat()} (Mon) .. {sunday.isoformat()} (Sun)",
           file=sys.stderr)
+
+    if not targets:
+        print("# WEEKLY_PLAN is empty (booking paused); nothing to do")
+        return 0
 
     if args.dry_run:
         for name, account, attempts in targets:
